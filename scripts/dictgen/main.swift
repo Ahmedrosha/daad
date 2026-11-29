@@ -7,6 +7,17 @@ import Foundation
 let args = CommandLine.arguments
 func url(_ s: String) -> URL { URL(fileURLWithPath: s) }
 
+if args.count == 4, args[1] == "next" {           // dictgen next <next_xx.txt> <next_xx.bin>
+    let data = PhraseTable.build(file: url(args[2]))
+    guard let table = PhraseTable(data: data), table.count > 0 else {
+        FileHandle.standardError.write("no next-word lines in \(args[2])\n".data(using: .utf8)!)
+        exit(1)
+    }
+    try data.write(to: url(args[3]))
+    print("\(url(args[3]).lastPathComponent): \(table.count) contexts, \(data.count / 1024) KB")
+    exit(0)
+}
+
 let builder: WordListBuilder
 let out: URL
 switch (args.count, args.count > 1 ? args[1] : "") {

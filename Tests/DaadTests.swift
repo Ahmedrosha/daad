@@ -399,4 +399,24 @@ final class DaadTests: XCTestCase {
             XCTAssertEqual(pre.indexes(firstKeys: keys, lastKeys: keys), built.indexes(firstKeys: keys, lastKeys: keys))
         }
     }
+
+    /// The ready next-word files must answer exactly like the text files.
+    func testPrebuiltNextWordTablesMatchTheTextFiles() {
+        let bundle = Bundle(for: Lexicon.self)
+        for name in ["next_eg", "next_ar", "next_en"] {
+            guard let txt = bundle.url(forResource: name, withExtension: "txt") else { continue }
+            guard let bin = bundle.url(forResource: name, withExtension: "bin"), let pre = PhraseTable(mapping: bin) else {
+                XCTFail("\(name).bin missing"); continue
+            }
+            let built = PhraseTable(file: txt)
+            XCTAssertEqual(pre.count, built.count, name)
+            let lines = ((try? String(contentsOf: txt, encoding: .utf8)) ?? "").split(separator: "\n")
+            for line in lines.enumerated().filter({ $0.offset % 37 == 0 }).map({ $0.element }) {
+                let context = String(line.split(separator: "\t").first ?? "")
+                XCTAssertEqual(pre.next(after: context), built.next(after: context), context)
+            }
+            XCTAssertEqual(pre.next(after: "zzqqxx"), [])
+            print("NEXT \(name): \(pre.count) contexts")
+        }
+    }
 }

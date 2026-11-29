@@ -39,6 +39,9 @@ jobs:
           swiftc -O -o "$RUNNER_TEMP/dictgen" Keyboard/WordStore.swift Keyboard/TextFold.swift scripts/dictgen/main.swift
           "$RUNNER_TEMP/dictgen" ar Keyboard/Resources/words_ar.txt Keyboard/Resources/words_eg.txt Keyboard/Resources/dict_ar.bin
           "$RUNNER_TEMP/dictgen" en Keyboard/Resources/words_en.txt Keyboard/Resources/dict_en.bin
+          for n in next_eg next_ar next_en; do
+            [ -f "Keyboard/Resources/$n.txt" ] && "$RUNNER_TEMP/dictgen" next "Keyboard/Resources/$n.txt" "Keyboard/Resources/$n.bin" || echo "$n: no text file"
+          done
 
       - name: Generate Xcode project
         run: xcodegen generate

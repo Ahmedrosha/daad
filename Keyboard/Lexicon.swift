@@ -529,7 +529,11 @@ final class Lexicon {
 
     private static func loadNextTables(_ language: DaadLanguage) -> [PhraseTable] {
         let names = language == .arabic ? ["next_eg", "next_ar"] : ["next_en"]   // Egyptian first: it wins ties
-        return names.map { PhraseTable(file: Bundle(for: Lexicon.self).url(forResource: $0, withExtension: "txt")) }
+        let bundle = Bundle(for: Lexicon.self)
+        return names.map { name in
+            bundle.url(forResource: name, withExtension: "bin").flatMap(PhraseTable.init(mapping:))
+                ?? PhraseTable(file: bundle.url(forResource: name, withExtension: "txt"))
+        }
     }
 
     /// Likely next words after a context, from every table (Egyptian first), without repeats.

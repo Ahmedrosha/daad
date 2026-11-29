@@ -462,30 +462,111 @@ final class WordList {
     }
 }
 
-/// Next-word tables ("context<TAB>w1 w2 w3"), packed the same way: one string per context, split only
-/// when that context is looked up.
+/// Next-word tables ("context<TAB>w1 w2 w3"): one string per context, split only when that context is
+/// looked up. Built at build time into next_*.bin (scripts/dictgen) and mapped by the keyboard, so
+/// nothing is parsed or copied on opening; built from the text file only if the ready file is missing.
+///
+/// Layout (little-endian): 8 UInt32 header (magic, version, count, slot count, keys length, values
+/// length, 0, 0), then Int32 keyStarts[count+1], valueStarts[count+1], slots[slot count], the keys back
+/// to back, the values back to back.
 final class PhraseTable {
-    private var keys: [UInt8] = []
-    private var keyStarts: [Int32] = [0]
-    private var values: [UInt8] = []
-    private var valueStarts: [Int32] = [0]
-    private var slots: [Int32] = []
+    static let magic: UInt32 = 0x4441_4150      // "PAAD"
+    static let version: UInt32 = 1
 
-    init(file url: URL?) {
-        guard let url, let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return }
-        var lines = 0
-        data.withUnsafeBytes { raw in lines = raw.reduce(0) { $0 + ($1 == 0x0A ? 1 : 0) } }
-        var size = 1024
-        while size < (lines + 1) * 2 { size <<= 1 }
-        slots = [Int32](repeating: 0, count: size)
-        WordListBuilder.forEachLine(data) { line in
-            guard let tab = line.firstIndex(of: 0x09) else { return }
-            let key = line[..<tab], value = line[(tab + 1)...]
-            guard !key.isEmpty, !value.isEmpty, find(Array(key)) == nil else { return }
-            keys.append(contentsOf: key); keyStarts.append(Int32(keys.count))
-            values.append(contentsOf: value); valueStarts.append(Int32(values.count))
-            insertSlot(keyStarts.count - 2)
+    private let keys, values: UnsafeBufferPointer<UInt8>
+    private let keyStarts, valueStarts, slots: UnsafeBufferPointer<Int32>
+    private let release: () -> Void
+    let count: Int
+
+    /// Built from a text file (empty when the file is missing).
+    convenience init(file url: URL?) {
+        self.init(data: PhraseTable.build(file: url))!
+    }
+
+    /// Maps a ready file; nil if it's missing or not in this layout.
+    convenience init?(mapping url: URL) {
+        let fd = open(url.path, O_RDONLY)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var st = stat()
+        guard fstat(fd, &st) == 0, st.st_size >= 32 else { return nil }
+        let size = Int(st.st_size)
+        guard let p = mmap(nil, size, PROT_READ, MAP_PRIVATE, fd, 0), p != MAP_FAILED else { return nil }
+        self.init(base: UnsafeRawPointer(p), length: size) { munmap(p, size) }
+    }
+
+    /// Reads a table from bytes in this layout (kept in a private copy).
+    convenience init?(data: Data) {
+        let size = data.count
+        let p = UnsafeMutableRawPointer.allocate(byteCount: max(size, 1), alignment: 8)
+        data.withUnsafeBytes { if let b = $0.baseAddress { p.copyMemory(from: b, byteCount: size) } }
+        self.init(base: UnsafeRawPointer(p), length: size) { p.deallocate() }
+    }
+
+    private init?(base: UnsafeRawPointer, length: Int, release: @escaping () -> Void) {
+        guard length >= 32 else { release(); return nil }
+        let h = UnsafeBufferPointer(start: base.assumingMemoryBound(to: UInt32.self), count: 8)
+        let n = Int(h[2]), slotCount = Int(h[3]), keysLen = Int(h[4]), valuesLen = Int(h[5])
+        let ints = 32 + (n + 1) * 8 + slotCount * 4
+        guard h[0] == PhraseTable.magic, h[1] == PhraseTable.version, ints + keysLen + valuesLen <= length,
+              slotCount == 0 || slotCount & (slotCount - 1) == 0 else { release(); return nil }
+        func i32(_ at: Int, _ k: Int) -> UnsafeBufferPointer<Int32> {
+            UnsafeBufferPointer(start: (base + at).assumingMemoryBound(to: Int32.self), count: k)
         }
+        func u8(_ at: Int, _ k: Int) -> UnsafeBufferPointer<UInt8> {
+            UnsafeBufferPointer(start: (base + at).assumingMemoryBound(to: UInt8.self), count: k)
+        }
+        count = n
+        keyStarts = i32(32, n + 1)
+        valueStarts = i32(32 + (n + 1) * 4, n + 1)
+        slots = i32(32 + (n + 1) * 8, slotCount)
+        keys = u8(ints, keysLen)
+        values = u8(ints + keysLen, valuesLen)
+        self.release = release
+    }
+
+    deinit { release() }
+
+    /// The text file in this layout.
+    static func build(file url: URL?) -> Data {
+        var keys: [UInt8] = [], keyStarts: [Int32] = [0], values: [UInt8] = [], valueStarts: [Int32] = [0]
+        var slots: [Int32] = []
+        if let url, let data = try? Data(contentsOf: url, options: .mappedIfSafe) {
+            var lines = 0
+            data.withUnsafeBytes { raw in lines = raw.reduce(0) { $0 + ($1 == 0x0A ? 1 : 0) } }
+            var size = 1024
+            while size < (lines + 1) * 2 { size <<= 1 }
+            slots = [Int32](repeating: 0, count: size)
+            let mask = size - 1
+            func find(_ key: ArraySlice<UInt8>) -> Bool {
+                var j = PhraseTable.hash(key) & mask
+                while slots[j] != 0 {
+                    let i = Int(slots[j]) - 1
+                    if keys[Int(keyStarts[i]) ..< Int(keyStarts[i + 1])].elementsEqual(key) { return true }
+                    j = (j + 1) & mask
+                }
+                return false
+            }
+            WordListBuilder.forEachLine(data) { line in
+                guard let tab = line.firstIndex(of: 0x09) else { return }
+                let key = line[..<tab], value = line[(tab + 1)...]
+                guard !key.isEmpty, !value.isEmpty, !find(key) else { return }
+                keys.append(contentsOf: key); keyStarts.append(Int32(keys.count))
+                values.append(contentsOf: value); valueStarts.append(Int32(values.count))
+                let i = keyStarts.count - 2
+                var j = PhraseTable.hash(key) & mask
+                while slots[j] != 0 { j = (j + 1) & mask }
+                slots[j] = Int32(i + 1)
+            }
+        }
+        var d = Data()
+        func put<T>(_ a: [T]) { a.withUnsafeBytes { d.append(contentsOf: $0) } }
+        put([PhraseTable.magic, PhraseTable.version, UInt32(keyStarts.count - 1), UInt32(slots.count),
+             UInt32(keys.count), UInt32(values.count), 0, 0])
+        put(keyStarts); put(valueStarts); put(slots)
+        d.append(contentsOf: keys)
+        d.append(contentsOf: values)
+        return d
     }
 
     /// The likely next words after this context, best first.
@@ -495,17 +576,10 @@ final class PhraseTable {
         return slice.split(separator: 0x20).map { String(decoding: $0, as: UTF8.self) }
     }
 
-    private static func hash<C: Collection>(_ bytes: C) -> Int where C.Element == UInt8 {
+    static func hash<C: Collection>(_ bytes: C) -> Int where C.Element == UInt8 {
         var h: UInt64 = 0xcbf29ce484222325
         for b in bytes { h = (h ^ UInt64(b)) &* 0x100000001b3 }
         return Int(truncatingIfNeeded: h)
-    }
-
-    private func insertSlot(_ i: Int) {
-        let mask = slots.count - 1
-        var j = PhraseTable.hash(keys[Int(keyStarts[i]) ..< Int(keyStarts[i + 1])]) & mask
-        while slots[j] != 0 { j = (j + 1) & mask }
-        slots[j] = Int32(i + 1)
     }
 
     private func find(_ key: [UInt8]) -> Int? {
