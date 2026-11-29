@@ -6,14 +6,22 @@ final class KeyboardViewController: UIInputViewController {
     private let lockView = LockView()
     private var access = AccessState()
     private let keyboardView = KeyboardView()
-    private let emojiPanel = EmojiPanelView()
-    private let clipboardPanel = ClipboardPanelView()
-    private let toolsPanel = ToolsPanelView()
-    private let calculatorPanel = CalculatorPanelView()
-    private let settingsPanel = SettingsPanelView()
+    // Full-screen tool screens are made the first time they open and let go when the keyboard hides:
+    // each keyboard copy iOS makes then only builds the keys and the bar.
+    private var emojiPanelView: EmojiPanelView?
+    private var clipboardPanelView: ClipboardPanelView?
+    private var toolsPanelView: ToolsPanelView?
+    private var calculatorPanelView: CalculatorPanelView?
+    private var settingsPanelView: SettingsPanelView?
+    private var editPanelView: EditPanelView?
+    private var emojiPanel: EmojiPanelView { emojiPanelView ?? makeOverlay(&emojiPanelView, EmojiPanelView(), wire: wireEmojiPanel) }
+    private var clipboardPanel: ClipboardPanelView { clipboardPanelView ?? makeOverlay(&clipboardPanelView, ClipboardPanelView(), wire: wireClipboardPanel) }
+    private var toolsPanel: ToolsPanelView { toolsPanelView ?? makeOverlay(&toolsPanelView, ToolsPanelView(), wire: wireToolsPanel) }
+    private var calculatorPanel: CalculatorPanelView { calculatorPanelView ?? makeOverlay(&calculatorPanelView, CalculatorPanelView(), wire: wireCalculatorPanel) }
+    private var settingsPanel: SettingsPanelView { settingsPanelView ?? makeOverlay(&settingsPanelView, SettingsPanelView(), wire: wireSettingsPanel) }
+    private var editPanel: EditPanelView { editPanelView ?? makeOverlay(&editPanelView, EditPanelView(), wire: wireEditPanel) }
     private let searchPanel = SearchPanelView()
     private let lookPanel = LookPanelView()
-    private let editPanel = EditPanelView()
     private var heightConstraint: NSLayoutConstraint?
     private var barHeightConstraint: NSLayoutConstraint?
     private var keyboardLeading: NSLayoutConstraint!
@@ -131,8 +139,7 @@ final class KeyboardViewController: UIInputViewController {
         keyboardView.delegate = self
         keyboardLeading = keyboardView.leadingAnchor.constraint(equalTo: view.leadingAnchor)
         keyboardTrailing = keyboardView.trailingAnchor.constraint(equalTo: view.trailingAnchor)
-        let overlays: [UIView] = [emojiPanel, clipboardPanel, toolsPanel, calculatorPanel, settingsPanel, editPanel]
-        for v in [suggestionBar, keyboardView, searchPanel, lookPanel] + overlays {
+        for v in [suggestionBar, keyboardView, searchPanel, lookPanel] {
             v.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(v)
         }
@@ -159,15 +166,6 @@ final class KeyboardViewController: UIInputViewController {
         barHeightConstraint = barConstraint
         searchPanel.isHidden = true
         lookPanel.isHidden = true
-        for p in overlays {
-            NSLayoutConstraint.activate([
-                p.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-                p.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-                p.topAnchor.constraint(equalTo: view.topAnchor),
-                p.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            ])
-            p.isHidden = true
-        }
         backgroundImageView.contentMode = .scaleAspectFill
         backgroundImageView.clipsToBounds = true
         backgroundImageView.translatesAutoresizingMaskIntoConstraints = false
@@ -412,16 +410,92 @@ final class KeyboardViewController: UIInputViewController {
             self.keyboardViewSwitchLanguage(self.keyboardView, forward: true)
         }
         lookPanel.onClose = { [weak self] in self?.showPanel(.keys) }
-        editPanel.onClose = { [weak self] in self?.showPanel(.keys) }
-        editPanel.onAction = { [weak self] action in self?.performEdit(action) }
         lookPanel.onChange = { [weak self] in
             guard let self else { return }
             self.reload(force: true)
             self.view.setNeedsLayout()
         }
 
-        toolsPanel.onClose = { [weak self] in self?.showPanel(.keys) }
-        toolsPanel.onSelect = { [weak self] tool in
+        searchPanel.onClose = { [weak self] in self?.showPanel(.keys) }
+        searchPanel.onInsert = { [weak self] text in
+            guard let self else { return }
+            self.textDocumentProxy.insertText(text)
+            self.showPanel(.keys)
+        }
+        suggestionBar.onSuggestion = { [weak self] value in self?.applySuggestion(value) }
+
+        searchPanel.onPickItem = { [weak self] index in self?.pickSearchItem(index) }
+
+    }
+
+    /// Makes a tool screen the first time it is needed: placed where the screens always were (above the
+    /// keys, below the lock and the one-handed buttons), filling the keyboard, hidden until shown.
+    private func makeOverlay<P: UIView>(_ slot: inout P?, _ p: P, wire: (P) -> Void) -> P {
+        slot = p
+        p.translatesAutoresizingMaskIntoConstraints = false
+        view.insertSubview(p, aboveSubview: lookPanel)
+        NSLayoutConstraint.activate([
+            p.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            p.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            p.topAnchor.constraint(equalTo: view.topAnchor),
+            p.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        p.isHidden = true
+        wire(p)
+        return p
+    }
+
+    /// Keyboard hidden: let go of the tool screens (made again when they open).
+    private func releaseOverlays() {
+        let views: [UIView?] = [emojiPanelView, clipboardPanelView, toolsPanelView, calculatorPanelView, settingsPanelView, editPanelView]
+        views.forEach { $0?.removeFromSuperview() }
+        emojiPanelView = nil; clipboardPanelView = nil; toolsPanelView = nil
+        calculatorPanelView = nil; settingsPanelView = nil; editPanelView = nil
+    }
+
+    private func wireEmojiPanel(_ p: EmojiPanelView) {
+        p.onInsert = { [weak self] emoji in
+            guard let self else { return }
+            self.feedback(for: .character(emoji))
+            self.recordingUndo { self.textDocumentProxy.insertText(emoji) }
+            self.addRecent(emoji)
+        }
+        p.onBackspace = { [weak self] in
+            self?.feedback(for: .backspace)
+            self?.textDocumentProxy.deleteBackward()
+        }
+        p.onClose = { [weak self] in self?.showPanel(.keys) }
+        p.onSearch = { [weak self] in self?.showPanel(.emojiSearch) }
+        p.onGif = { [weak self] in self?.showPanel(.gif) }
+    }
+
+    private func wireClipboardPanel(_ p: ClipboardPanelView) {
+        p.onInsert = { [weak self] text in
+            self?.textDocumentProxy.insertText(text)
+            self?.showPanel(.keys)
+        }
+        p.onDelete = { [weak self] index in
+            self?.clipboard.remove(at: index)
+            self?.configureClipboardPanel()
+        }
+        p.onPin = { [weak self] index in
+            self?.clipboard.pin(at: index)
+            self?.configureClipboardPanel()
+        }
+        p.onUnpin = { [weak self] index in
+            self?.clipboard.unpin(at: index)
+            self?.configureClipboardPanel()
+        }
+        p.onClear = { [weak self] in
+            self?.clipboard.clear()
+            self?.configureClipboardPanel()
+        }
+        p.onClose = { [weak self] in self?.showPanel(.keys) }
+    }
+
+    private func wireToolsPanel(_ p: ToolsPanelView) {
+        p.onClose = { [weak self] in self?.showPanel(.keys) }
+        p.onSelect = { [weak self] tool in
             guard let self else { return }
             switch tool {
             case .emoji: self.showPanel(.emoji)
@@ -438,61 +512,28 @@ final class KeyboardViewController: UIInputViewController {
             case .settings: self.showPanel(.settings)
             }
         }
-        calculatorPanel.onClose = { [weak self] in self?.showPanel(.keys) }
-        calculatorPanel.onInsert = { [weak self] text in
+    }
+
+    private func wireCalculatorPanel(_ p: CalculatorPanelView) {
+        p.onClose = { [weak self] in self?.showPanel(.keys) }
+        p.onInsert = { [weak self] text in
             self?.textDocumentProxy.insertText(text)
             self?.showPanel(.keys)
         }
-        settingsPanel.onClose = { [weak self] in
+    }
+
+    private func wireSettingsPanel(_ p: SettingsPanelView) {
+        p.onClose = { [weak self] in
             self?.showPanel(.keys)
             self?.reload(force: true)
         }
-        settingsPanel.onChange = { [weak self] in self?.reload(force: true) }
-        settingsPanel.onOpenLook = { [weak self] in self?.showPanel(.look) }
-        searchPanel.onClose = { [weak self] in self?.showPanel(.keys) }
-        searchPanel.onInsert = { [weak self] text in
-            guard let self else { return }
-            self.textDocumentProxy.insertText(text)
-            self.showPanel(.keys)
-        }
-        suggestionBar.onSuggestion = { [weak self] value in self?.applySuggestion(value) }
+        p.onChange = { [weak self] in self?.reload(force: true) }
+        p.onOpenLook = { [weak self] in self?.showPanel(.look) }
+    }
 
-        emojiPanel.onInsert = { [weak self] emoji in
-            guard let self else { return }
-            self.feedback(for: .character(emoji))
-            self.recordingUndo { self.textDocumentProxy.insertText(emoji) }
-            self.addRecent(emoji)
-        }
-        emojiPanel.onBackspace = { [weak self] in
-            self?.feedback(for: .backspace)
-            self?.textDocumentProxy.deleteBackward()
-        }
-        emojiPanel.onClose = { [weak self] in self?.showPanel(.keys) }
-        emojiPanel.onSearch = { [weak self] in self?.showPanel(.emojiSearch) }
-        emojiPanel.onGif = { [weak self] in self?.showPanel(.gif) }
-        searchPanel.onPickItem = { [weak self] index in self?.pickSearchItem(index) }
-
-        clipboardPanel.onInsert = { [weak self] text in
-            self?.textDocumentProxy.insertText(text)
-            self?.showPanel(.keys)
-        }
-        clipboardPanel.onDelete = { [weak self] index in
-            self?.clipboard.remove(at: index)
-            self?.configureClipboardPanel()
-        }
-        clipboardPanel.onPin = { [weak self] index in
-            self?.clipboard.pin(at: index)
-            self?.configureClipboardPanel()
-        }
-        clipboardPanel.onUnpin = { [weak self] index in
-            self?.clipboard.unpin(at: index)
-            self?.configureClipboardPanel()
-        }
-        clipboardPanel.onClear = { [weak self] in
-            self?.clipboard.clear()
-            self?.configureClipboardPanel()
-        }
-        clipboardPanel.onClose = { [weak self] in self?.showPanel(.keys) }
+    private func wireEditPanel(_ p: EditPanelView) {
+        p.onClose = { [weak self] in self?.showPanel(.keys) }
+        p.onAction = { [weak self] action in self?.performEdit(action) }
     }
 
     private func showPanel(_ newPanel: Panel) {
@@ -538,13 +579,13 @@ final class KeyboardViewController: UIInputViewController {
             configureClipboardPanel()
         }
         applyPanelDirection(arabic: arabic)
-        emojiPanel.isHidden = newPanel != .emoji
-        clipboardPanel.isHidden = newPanel != .clipboard
-        toolsPanel.isHidden = newPanel != .tools
-        calculatorPanel.isHidden = newPanel != .calculator
-        settingsPanel.isHidden = newPanel != .settings
+        emojiPanelView?.isHidden = newPanel != .emoji
+        clipboardPanelView?.isHidden = newPanel != .clipboard
+        toolsPanelView?.isHidden = newPanel != .tools
+        calculatorPanelView?.isHidden = newPanel != .calculator
+        settingsPanelView?.isHidden = newPanel != .settings
         lookPanel.isHidden = newPanel != .look
-        editPanel.isHidden = newPanel != .editing
+        editPanelView?.isHidden = newPanel != .editing
         searchPanel.isHidden = !isSearching
         suggestionBar.isHidden = newPanel != .keys
         keyboardView.isHidden = !keysVisible
@@ -559,8 +600,8 @@ final class KeyboardViewController: UIInputViewController {
     /// The keyboard is right-to-left at heart (Arabic), so lists and labels in the tool screens came out
     /// mirrored on the English keyboard. Lay every tool screen out in the keyboard's current language.
     private func applyPanelDirection(arabic: Bool) {
-        let panels: [UIView] = [emojiPanel, clipboardPanel, toolsPanel, calculatorPanel, settingsPanel,
-                                lookPanel, editPanel, searchPanel]
+        let panels: [UIView] = [emojiPanelView, clipboardPanelView, toolsPanelView, calculatorPanelView,
+                                settingsPanelView, editPanelView].compactMap { $0 } + [lookPanel, searchPanel]
         for panel in panels {
             if #available(iOS 17.0, *) {
                 panel.traitOverrides.layoutDirection = arabic ? .rightToLeft : .leftToRight
@@ -1298,8 +1339,8 @@ final class KeyboardViewController: UIInputViewController {
     /// what is quick to make again. Panels are filled again when they open.
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        emojiPanel.releaseContent()
-        clipboardPanel.releaseContent()
+        if [.emoji, .clipboard, .tools, .calculator, .settings, .editing].contains(panel) { showPanel(.keys) }
+        releaseOverlays()
         searchPanel.show(items: [], images: false)
         gifWork?.cancel()
         gifResults = []
