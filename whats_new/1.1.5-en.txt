@@ -1,0 +1,3 @@
+- The keyboard uses less memory: the emoji, clipboard and tools screens are made only when you open them, and let go when the keyboard hides.
+- Next-word suggestions are ready from the first letter, with no delay.
+- Other fixes and improvements.
