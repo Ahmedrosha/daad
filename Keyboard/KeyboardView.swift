@@ -60,6 +60,17 @@ final class KeyboardView: UIView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    /// Keyboard hidden: drop the key views (the next configure builds them again).
+    func releaseKeys() {
+        cancelAllTouches()
+        rowViews.flatMap { $0 }.forEach { $0.removeFromSuperview() }
+        rowViews = []
+        rows = []
+        currentLook = nil
+        popup.removeFromSuperview()
+        trail.path = nil
+    }
+
     func configure(rows: [KeyRow], maxUnits: CGFloat, theme: KeyboardTheme, look: KeyLook = KeyLook()) {
         // Same keys in the same places (only letters or colours changed, e.g. Shift): update them in place.
         // A key's colour (Shift on/off) is redrawn by the key itself; rebuilding would cancel fingers.

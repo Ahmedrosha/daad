@@ -1341,6 +1341,9 @@ final class KeyboardViewController: UIInputViewController {
         super.viewDidDisappear(animated)
         if [.emoji, .clipboard, .tools, .calculator, .settings, .editing].contains(panel) { showPanel(.keys) }
         releaseOverlays()
+        keyboardView.releaseKeys()          // built again in viewWillAppear (reload(force:))
+        suggestionBar.show([])
+        backgroundImageView.image = nil     // the photo theme is loaded again on opening
         searchPanel.show(items: [], images: false)
         gifWork?.cancel()
         gifResults = []
