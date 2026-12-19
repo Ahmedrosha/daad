@@ -302,7 +302,7 @@ def main():
     for he, i_stem, pres, imp in HOLLOW:
         generated += object_forms(he, i_stem[:-1], pres, "s")
     generated += EXTRA_FORMS.split()
-    for name in ("egyptian_chat_words.txt", "egyptian_edc_words.txt", "egyptian_saidi_words.txt", "egyptian_arzen_words.txt", "egyptian_slanggpt_words.txt"):
+    for name in ("egyptian_chat_words.txt", "egyptian_edc_words.txt", "egyptian_saidi_words.txt", "egyptian_arzen_words.txt", "egyptian_slanggpt_words.txt", "egyptian_organic_words.txt"):
         extra = Path(__file__).resolve().parent / name
         generated += [l.strip() for l in extra.read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#")]
     seen = set(common)
