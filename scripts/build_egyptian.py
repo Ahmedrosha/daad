@@ -302,8 +302,9 @@ def main():
     for he, i_stem, pres, imp in HOLLOW:
         generated += object_forms(he, i_stem[:-1], pres, "s")
     generated += EXTRA_FORMS.split()
-    chat = Path(__file__).resolve().parent / "egyptian_chat_words.txt"
-    generated += [l.strip() for l in chat.read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#")]
+    for name in ("egyptian_chat_words.txt", "egyptian_edc_words.txt"):
+        extra = Path(__file__).resolve().parent / name
+        generated += [l.strip() for l in extra.read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#")]
     seen = set(common)
     lines = list(common)
     for w in generated:
