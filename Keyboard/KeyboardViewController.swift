@@ -254,6 +254,7 @@ final class KeyboardViewController: UIInputViewController {
         refreshShortcuts()
         suggestionBar.setItems(settings.barItems)
         autoPickLanguage(refresh: false)
+        startDualSide()
         updateAutoShift()
         reload(force: true)   // picks up changes made in the app's Settings screen
         tapHaptic = UIImpactFeedbackGenerator(style: hapticStyle)
@@ -290,6 +291,15 @@ final class KeyboardViewController: UIInputViewController {
 
     /// The side the app was last told to write on (see the ⇄ key).
     private var directionArabic = true
+
+    /// (ع+En) on opening: tell the app the side once, from the letter before the cursor or else the
+    /// language typed last, so the keyboard's note matches the box and the first ⇄ press flips it.
+    private func startDualSide() {
+        guard inputMode == .dual else { return }
+        let side = Self.languageBefore(proxy.documentContextBeforeInput ?? "") ?? lastTypedLanguage
+        directionArabic = side == .arabic
+        primaryLanguage = directionArabic ? "ar" : "en-US"
+    }
 
     /// (ع+En): the language of the last letter typed (or picked with ⇄ in an empty box), kept between
     /// openings of the keyboard.
