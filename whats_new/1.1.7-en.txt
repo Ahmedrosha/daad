@@ -1,0 +1,4 @@
+- Thousands of new Egyptian words: the keyboard understands everyday Egyptian better and stops "fixing" it.
+- The direction key (⇄) works from the first tap.
+- The keyboard uses less memory and opens faster.
+- Daad is now a free download; people who bought it before are unlocked for life automatically.
