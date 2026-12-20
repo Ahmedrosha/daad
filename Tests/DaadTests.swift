@@ -90,6 +90,17 @@ final class DaadTests: XCTestCase {
 
     // MARK: Trial / purchase
 
+    func testPaidDownloadsBeforeTheAppWentFreeAreUnlocked() {
+        let cairo = TimeZone(identifier: "Africa/Cairo")!
+        var c = Calendar(identifier: .gregorian); c.timeZone = cairo
+        let paid = c.date(from: DateComponents(year: 2026, month: 12, day: 20, hour: 17))!
+        let lateToday = c.date(from: DateComponents(year: 2026, month: 12, day: 20, hour: 23, minute: 59))!
+        let free = c.date(from: DateComponents(year: 2026, month: 12, day: 21, hour: 0, minute: 1))!
+        XCTAssertTrue(Access.boughtBeforeFree(originalPurchase: paid))
+        XCTAssertTrue(Access.boughtBeforeFree(originalPurchase: lateToday))
+        XCTAssertFalse(Access.boughtBeforeFree(originalPurchase: free))
+    }
+
     func testAccessStatus() {
         let now = Date(timeIntervalSince1970: 1_000_000)
         XCTAssertEqual(Access.status(AccessState(), now: now), .notStarted)

@@ -66,10 +66,22 @@ enum Access {
 
     // MARK: StoreKit (works in the app and, read-only, in the keyboard)
 
+    /// Daad was a paid download until 20 Dec 2026 (it became free with the lifetime purchase inside).
+    /// Anyone whose first download was before this already paid, so they are unlocked for life.
+    /// Midnight Cairo time on 21 Dec, to cover the hours the App Store takes to show the new price.
+    static let paidDownloadsBefore = Date(timeIntervalSince1970: 1_797_804_000) // 2026-12-20 22:00 UTC
+
+    static func boughtBeforeFree(originalPurchase: Date) -> Bool { originalPurchase < paidDownloadsBefore }
+
     /// Reads verified purchases from StoreKit. Returns nil when StoreKit gave nothing usable.
     static func fromStoreKit() async -> AccessState? {
         var state = AccessState()
         var found = false
+        if let result = try? await AppTransaction.shared, case .verified(let app) = result,
+           app.environment == .production, boughtBeforeFree(originalPurchase: app.originalPurchaseDate) {
+            state.purchased = true
+            found = true
+        }
         for await result in Transaction.currentEntitlements {
             guard case .verified(let transaction) = result, transaction.revocationDate == nil else { continue }
             found = true
