@@ -120,7 +120,14 @@ final class KeyboardViewController: UIInputViewController {
         if !KeyboardViewController.processStarted {
             KeyboardViewController.processStarted = true
             recordMemory("keyboard started from scratch")
+        } else if let last = KeyboardViewController.openingStep {
+            recordMemory("the copy before never showed: it stopped at \(last)")
         }
+        // Other copies that are not on screen give up their keys now (built again if they open).
+        for other in KeyboardViewController.copies.allObjects where other !== self && other.viewIfLoaded?.window == nil {
+            other.releaseHiddenContent()
+        }
+        KeyboardViewController.copies.add(self)
         inputMode = settings.inputMode
         if !settings.enabledModes.contains(inputMode) { inputMode = settings.enabledModes[0] }
         language = inputMode.language
@@ -190,6 +197,7 @@ final class KeyboardViewController: UIInputViewController {
         reload(force: true)
         setUpLockView()
         recordMemory("keys and panels built")
+        KeyboardViewController.openingStep = "waiting for iOS to show it"
     }
 
     // MARK: Trial / purchase lock
@@ -243,29 +251,40 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        step("opening: words")
         blindField = false
         blindStrikes = 0
         lexicon.preload(.arabic)
         lexicon.preload(.english)
+        step("opening: panels")
         mode = .letters
         showPanel(.keys)
+        step("opening: clipboard")
         if hasFullAccess && settings.consumeClearLearnedRequest() { lexicon.clearLearned() }
         if hasFullAccess { clipboard.captureIfChanged() }
+        step("opening: bar and language")
         refreshShortcuts()
         suggestionBar.setItems(settings.barItems)
         autoPickLanguage(refresh: false)
+        step("opening: writing side")
         startDualSide()
         updateAutoShift()
+        step("opening: building keys")
         reload(force: true)   // picks up changes made in the app's Settings screen
+        step("opening: haptics")
         tapHaptic = UIImpactFeedbackGenerator(style: hapticStyle)
         if settings.bool(.haptics) && hasFullAccess { tapHaptic.prepare() }
+        step("opening: background photo")
         updateBackgroundImage()
+        step("opening: purchase check")
         loadAccess()
+        step("opening: waiting for iOS")
         recordMemory("open, \(KeyboardViewController.live) keyboard copies alive, clipboard \(clipboard.items.count) items / \(clipboard.items.reduce(0) { $0 + $1.count }) chars")
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        step(nil)
         allowImmediateTouches()
         // Some apps (WhatsApp) read the language before their text box is ready, so the cursor can open
         // on the wrong side. Say it again once the keyboard is up, and once more a moment later.
@@ -1337,6 +1356,21 @@ final class KeyboardViewController: UIInputViewController {
     /// should let the old one go. More than one or two means old ones are kept alive.
     static var live = 0
     static var processStarted = false
+    static let copies = NSHashTable<KeyboardViewController>.weakObjects()
+    /// Where the newest copy is on its way to the screen (nil once it is shown or closed).
+    static var openingStep: String?
+    private var stepName: String?
+    private var stepStart: CFTimeInterval = 0
+
+    /// Notes the opening step about to run; a step that took over 0.3 s is written to the memory log.
+    private func step(_ name: String?) {
+        let now = CACurrentMediaTime()
+        if let previous = stepName, now - stepStart > 0.3 {
+            recordMemory("slow \(previous): \(String(format: "%.1f", now - stepStart)) s")
+        }
+        stepName = name; stepStart = now
+        KeyboardViewController.openingStep = name
+    }
 
     deinit {
         KeyboardViewController.live -= 1
@@ -1349,6 +1383,12 @@ final class KeyboardViewController: UIInputViewController {
     /// what is quick to make again. Panels are filled again when they open.
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        releaseHiddenContent()
+        recordMemory("hidden, after cleanup (\(KeyboardViewController.live) copies alive)")
+    }
+
+    /// Lets go of what a hidden keyboard does not need; viewWillAppear builds it again.
+    private func releaseHiddenContent() {
         if [.emoji, .clipboard, .tools, .calculator, .settings, .editing].contains(panel) { showPanel(.keys) }
         releaseOverlays()
         keyboardView.releaseKeys()          // built again in viewWillAppear (reload(force:))
@@ -1358,7 +1398,6 @@ final class KeyboardViewController: UIInputViewController {
         gifWork?.cancel()
         gifResults = []
         URLCache.shared.removeAllCachedResponses()
-        recordMemory("hidden, after cleanup (\(KeyboardViewController.live) copies alive)")
     }
 
     override func didReceiveMemoryWarning() {
