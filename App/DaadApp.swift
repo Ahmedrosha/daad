@@ -738,6 +738,9 @@ private struct MemoryView: View {
                 }
             }
             Section {
+                ShareLink(item: reportText()) {
+                    Label(t("ابعت القراءات", "Share readings"), systemImage: "square.and.arrow.up")
+                }
                 Button(t("امسح القراءات", "Clear readings"), role: .destructive) {
                     MemoryReport.reset(in: SharedSettings.store)
                     load()
@@ -747,6 +750,21 @@ private struct MemoryView: View {
         .navigationTitle(t("ذاكرة الكيبورد", "Keyboard memory"))
         .onAppear(perform: load)
         .refreshable { load() }
+    }
+
+    /// The whole log as plain text, oldest first, to send instead of screenshots.
+    private func reportText() -> String {
+        func line(_ e: MemoryReport.Entry) -> String {
+            "\(e.date.formatted(date: .abbreviated, time: .standard))  \(String(format: "%.0f MB", e.mb))  text \(e.textLength)  \(e.event)"
+        }
+        let info = Bundle.main.infoDictionary
+        var out = ["Daad keyboard memory — \(info?["CFBundleShortVersionString"] ?? "?") (\(info?["CFBundleVersion"] ?? "?"))",
+                   "iOS \(UIDevice.current.systemVersion)",
+                   String(format: "Last %.0f MB, highest %.0f MB", now, peak)]
+        if let peakEntry { out.append("Highest at: " + line(peakEntry)) }
+        out.append("")
+        out += log.map(line)
+        return out.joined(separator: "\n")
     }
 
     private func row(_ title: String, _ mb: Double) -> some View {

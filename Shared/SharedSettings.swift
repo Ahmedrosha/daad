@@ -395,7 +395,7 @@ enum MemoryReport {
 
     static let logKey = "diagMemoryLog"
     static let peakEventKey = "diagMemoryPeakEvent"
-    static let logLimit = 20
+    static let logLimit = 100
 
     /// One reading: when, how much, what the keyboard was doing and how long the text in the box was.
     struct Entry {
